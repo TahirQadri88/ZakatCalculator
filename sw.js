@@ -1,4 +1,4 @@
-const CACHE_NAME = 'zakat-calc-v104';
+const CACHE_NAME = 'zakat-calc-v105';
 
 const STATIC_ASSETS = [
   './',

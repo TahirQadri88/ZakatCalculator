@@ -1996,6 +1996,33 @@
            dark text on the darker end of the gold Share button 3.5:1. */
         .home-card.gold-card { background: linear-gradient(145deg, #76490C, #946112) !important; }
         .btn-gold { background: linear-gradient(135deg, var(--accent), #E2B347) !important; }
+
+        /* --- SOFT MOTION ---
+           Opacity-only (nothing moves, so layout and measurements stay still) and
+           short. All of it is off for people who ask their device to reduce motion. */
+        @keyframes soft-in { from { opacity: 0; } to { opacity: 1; } }
+        #home-screen:not(.hidden), #step-1:not(.hidden), #step-2:not(.hidden),
+        #step-3:not(.hidden), #step-4:not(.hidden), #step-5:not(.hidden) { animation: soft-in .28s ease-out both; }
+        .accordion-content, .sub-acc-body { animation: soft-in .22s ease-out both; }
+        /* Theme switch: colours ease between light and dark. */
+        html.theme-fade, html.theme-fade *, html.theme-fade *::before, html.theme-fade *::after {
+            transition: background-color .35s ease, color .35s ease, border-color .35s ease,
+                        fill .35s ease, stroke .35s ease, box-shadow .35s ease !important;
+        }
+        /* Press feedback on every tappable surface, not just buttons. */
+        .accordion-header, .sub-acc-header, .read-first-btn, .theme-row, .top-home-btn,
+        .faq-inline-link, .h-btn, .btn-clear { transition: transform .12s ease, background-color .15s ease; }
+        .accordion-header:active, .sub-acc-header:active, .read-first-btn:active, .theme-row:active,
+        .top-home-btn:active, .faq-inline-link:active, .h-btn:active, .btn-clear:active { transform: scale(.985); }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
+
+        /* Loading ring on the live-rate button (replaces an hourglass emoji). */
+        .spin-ring { display: inline-block; width: 1em; height: 1em; vertical-align: -0.15em;
+                     border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+                     animation: spin-ring .8s linear infinite; }
+        @keyframes spin-ring { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
@@ -2741,7 +2768,7 @@
 <footer>
     <div class="footer-presented">Presented by: <strong>Darul Ifta An Noor</strong><br>(Jamiat e Ishaat e Ahlesunnat, Pakistan)</div>
     <div class="footer-license">Bismillah calligraphy: Baba66, Wikimedia Commons, <a href="https://creativecommons.org/licenses/by-sa/3.0/" rel="noopener">CC BY-SA 3.0</a></div>
-    <div class="footer-credit">Developed by: <strong>Abul Laith Muhammad Tahir Qadri</strong> <span class="footer-version">v103</span></div>
+    <div class="footer-credit">Developed by: <strong>Abul Laith Muhammad Tahir Qadri</strong> <span class="footer-version">v105</span></div>
 </footer>
 
 <script>
@@ -2795,7 +2822,15 @@
     window.addEventListener('click', e => { if (e.target === document.getElementById('histRatesModal')) closeHistRates(); });
 
     function toggleTheme() {
-        const dark = document.documentElement.getAttribute('data-theme') !== 'dark';
+        const root = document.documentElement;
+        const dark = root.getAttribute('data-theme') !== 'dark';
+        // Cross-fade the colours for a moment instead of flipping. The theme itself
+        // changes immediately; the class only adds transitions and is removed after.
+        if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            root.classList.add('theme-fade');
+            clearTimeout(toggleTheme._t);
+            toggleTheme._t = setTimeout(() => root.classList.remove('theme-fade'), 450);
+        }
         if (dark) document.documentElement.setAttribute('data-theme', 'dark');
         else document.documentElement.removeAttribute('data-theme');
         try { localStorage.setItem('z_theme', dark ? 'dark' : 'light'); } catch (e) {}
@@ -3140,6 +3175,16 @@
         return rate; // PKR per tola
     }
 
+    // Rate requests give up after 8 seconds, so a stalled mobile connection moves
+    // on to the next source (or to the "enter it yourself" message) instead of
+    // leaving the button stuck on "fetching".
+    function fetchWithTimeout(url, ms = 8000) {
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), ms);
+        return fetch(url, { signal: ctl.signal }).finally(() => clearTimeout(timer));
+    }
+    const ICON_REFRESH = '<svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg>';
+
     async function fetchSilverRate() {
         const btn = document.getElementById('fetchRateBtn');
         const icon = document.getElementById('fetchRateIcon');
@@ -3157,7 +3202,8 @@
         const isPast = zakatDate && zakatDate < today;
         const apiDate = isPast ? zakatDateVal : 'latest'; // use exact date for historical, 'latest' for today
 
-        icon.textContent = '⏳';
+        icon.innerHTML = '<span class="spin-ring" aria-hidden="true"></span>';
+        btn.setAttribute('aria-busy', 'true');
         // fetching() carries <bdi> markup (DESIGN.md §2.5) — must render, not print.
         // dateLabel is derived from the date picker, never free text.
         txt.innerHTML = isPast ? t().fetching(dateLabel) : t().fetchingNow;
@@ -3171,7 +3217,7 @@
             // XAG = troy oz of silver treated as a currency; xag.pkr = oz value of 1 PKR
             // URL: cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@{YYYY-MM-DD OR latest}/v1/currencies/xag.json
             const cdnUrl = `https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@${apiDate}/v1/currencies/xag.json`;
-            const res = await fetch(cdnUrl);
+            const res = await fetchWithTimeout(cdnUrl);
             if (!res.ok) throw new Error('CDN ' + res.status);
             const data = await res.json();
 
@@ -3231,11 +3277,11 @@
             } else {
                 // Today but CDN failed — try Coinbase
                 try {
-                    const metalRes = await fetch('https://api.coinbase.com/v2/prices/XAG-USD/spot');
+                    const metalRes = await fetchWithTimeout('https://api.coinbase.com/v2/prices/XAG-USD/spot');
                     const usdPerOz = parseFloat((await metalRes.json()).data.amount);
                     let localPerOz = usdPerOz;
                     if (targetCode !== 'USD') {
-                        const fx = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
+                        const fx = await fetchWithTimeout('https://api.exchangerate-api.com/v4/latest/USD');
                         if (!fx.ok) throw new Error('FX API ' + fx.status);
                         const fxRate = (await fx.json()).rates[targetCode];
                         if (!fxRate || isNaN(fxRate)) throw new Error('FX rate not found for ' + targetCode);
@@ -3268,7 +3314,8 @@
                 }
             }
         } finally {
-            icon.textContent = '🔄'; txt.textContent = t().btnText; btn.disabled = false;
+            icon.innerHTML = ICON_REFRESH; txt.textContent = t().btnText;
+            btn.disabled = false; btn.removeAttribute('aria-busy');
         }
     }
 

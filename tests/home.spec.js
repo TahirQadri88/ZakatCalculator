@@ -265,3 +265,50 @@ test('rosette emblem sits faintly on the header only (no repeating tile)', async
   const card = await page.locator('.home-card').first().evaluate(e => getComputedStyle(e).backgroundImage);
   expect(card).not.toContain('svg');
 });
+
+// ── MOTION ─────────────────────────────────────────────────────────────────────
+// Soft, opacity-only motion (layout never moves), and none at all for people who
+// ask their device to reduce motion.
+
+test('switching theme cross-fades instead of flipping', async ({ page }) => {
+  const html = page.locator('html');
+  await page.locator('#themeToggle').click();
+  await expect(html).toHaveAttribute('data-theme', 'dark');       // state changes at once
+  await expect(html).toHaveClass(/theme-fade/);                    // while the fade runs
+  await expect(html).not.toHaveClass(/theme-fade/, { timeout: 3000 }); // and then cleans up
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+});
+
+test('screens and open sections fade in, with opacity only', async ({ page }) => {
+  await page.locator('.calc-hero-card').click();
+  const anim = await page.locator('#step-1').evaluate(e => {
+    const cs = getComputedStyle(e);
+    return { name: cs.animationName, dur: cs.animationDuration };
+  });
+  expect(anim.name).not.toBe('none');
+  expect(parseFloat(anim.dur)).toBeGreaterThan(0);
+  expect(parseFloat(anim.dur)).toBeLessThanOrEqual(0.4);
+  // The keyframes may only touch opacity: a transform would shift boxes mid-fade.
+  const props = await page.evaluate(name => {
+    const out = new Set();
+    for (const sh of document.styleSheets) {
+      let rules; try { rules = sh.cssRules; } catch (e) { continue; } // cross-origin sheets (fonts) are unreadable
+      for (const r of rules)
+        if (r.type === CSSRule.KEYFRAMES_RULE && r.name === name)
+          for (const k of r.cssRules) for (const p of k.style) out.add(p);
+    }
+    return [...out];
+  }, anim.name);
+  expect(props).toEqual(['opacity']);
+});
+
+test('reduced-motion: no theme fade, no screen fade', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.reload();
+  await page.locator('#themeToggle').click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).not.toHaveClass(/theme-fade/);
+  await page.locator('.calc-hero-card').click();
+  const name = await page.locator('#step-1').evaluate(e => getComputedStyle(e).animationName);
+  expect(name).toBe('none');
+});

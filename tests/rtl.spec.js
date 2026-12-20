@@ -900,3 +900,43 @@ test('English result header lines do not wrap at 360px', async ({ page }) => {
   expect(await lines('.report-dateline')).toBe(1);
   expect(await lines('#elig_status_box')).toBe(1);
 });
+
+// ── Live silver rate: loading state and stalled networks ─────────────────────
+// Network routes do not see requests made through the app's service worker, so
+// these tests switch it off to be able to stall or delay the rate servers.
+test.describe('live silver rate', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('silver-rate fetch shows a spinner while busy and restores its icon (no emoji)', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('.calc-hero-card').click();
+    let release;
+    const gate = new Promise(r => (release = r));
+    await page.route('**/cdn.jsdelivr.net/**', async route => { await gate; await route.abort(); });
+    await page.locator('#fetchRateBtn').click();
+    await expect(page.locator('#fetchRateBtn')).toHaveAttribute('aria-busy', 'true');
+    await expect(page.locator('#fetchRateIcon .spin-ring')).toBeVisible();
+    expect(await page.locator('#fetchRateIcon').textContent()).not.toMatch(/[⏳🔄]/u);
+    release();
+    await expect(page.locator('#fetchRateBtn')).toBeEnabled({ timeout: 10000 });
+    await expect(page.locator('#fetchRateBtn')).not.toHaveAttribute('aria-busy', 'true');
+    await expect(page.locator('#fetchRateIcon svg use')).toHaveAttribute('href', '#i-refresh');
+    expect(await page.locator('#fetchRateIcon').textContent()).not.toMatch(/[⏳🔄]/u);
+});
+
+  test('a stalled rate server does not leave the button stuck', async ({ page }) => {
+    test.setTimeout(40000);
+    await page.goto('/');
+    await page.locator('.calc-hero-card').click();
+    // The rate CDN never answers (a dead mobile connection); other hosts fail fast.
+    await page.route('**/cdn.jsdelivr.net/**', () => new Promise(() => {}));
+    const t0 = Date.now();
+    await page.locator('#fetchRateBtn').click();
+    await expect(page.locator('#fetchRateBtn')).toBeDisabled();             // it really is waiting
+    await page.waitForTimeout(2000);
+    await expect(page.locator('#fetchRateBtn')).toBeDisabled();             // still waiting on the dead server
+    await expect(page.locator('#fetchRateBtn')).toBeEnabled({ timeout: 15000 });
+    expect(Date.now() - t0).toBeLessThan(15000);
+    await expect(page.locator('#rateSourceInfo')).toBeVisible();          // the user is told what happened
+});
+});
